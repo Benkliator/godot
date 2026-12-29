@@ -87,7 +87,7 @@ class RenderingServerDefault : public RenderingServer {
 	void _thread_loop();
 	static void _thread_loop(void *p_user);
 
-	void _draw(bool p_swap_buffers, double frame_step);
+	void _draw(bool p_swap_buffers, double frame_step, real_t p_interpolation_fraction);
 	void _tick();
 	void _pre_draw(bool p_will_draw);
 	void _run_post_draw_steps();

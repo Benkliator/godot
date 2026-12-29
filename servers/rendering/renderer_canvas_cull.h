@@ -411,6 +411,7 @@ public:
 		LocalVector<RID> *canvas_light_occluder_transform_update_list_prev = &canvas_light_occluder_transform_update_lists[1];
 
 		bool interpolation_enabled = false;
+		real_t fraction = 0.0;
 	} _interpolation_data;
 
 	RendererCanvasCull();
