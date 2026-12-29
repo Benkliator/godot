@@ -49,6 +49,8 @@ class RenderingMethod;
 class RenderingServerGlobals {
 public:
 	static inline bool threaded = false;
+	// Owned by the render thread. Main may already be processing the next frame.
+	static inline double interpolation_fraction = 0.0;
 
 	static inline RendererUtilities *utilities = nullptr;
 	static inline RendererLightStorage *light_storage = nullptr;

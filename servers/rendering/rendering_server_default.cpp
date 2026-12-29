@@ -67,13 +67,32 @@ void RenderingServerDefault::_free(RID p_rid) {
 	}
 }
 
+// Upload a snapshot. The font atlas and other dynamic images can be
+// edited again before the render thread consumes the queued command.
+// Image copies share pixel storage until the producer writes to it.
+void RenderingServerDefault::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
+	redraw_request();
+	if (Thread::get_caller_id() != server_thread) {
+		Ref<Image> snapshot;
+		if (p_image.is_valid()) {
+			snapshot.instantiate();
+			snapshot->copy_internals_from(p_image);
+		}
+		command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_update, p_texture, snapshot, p_layer);
+	} else {
+		command_queue.flush_if_pending();
+		RSG::texture_storage->texture_2d_update(p_texture, p_image, p_layer);
+	}
+}
+
 /* EVENT QUEUING */
 
 void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_callable) {
 	frame_drawn_callbacks.push_back(p_callable);
 }
 
-void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
+void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, double p_fraction) {
+	RSG::interpolation_fraction = p_fraction;
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
 	RSG::rasterizer->begin_frame(frame_step);
 
@@ -297,6 +316,12 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+		// The display server owns the main device and destroys it on
+		// this thread after the rendering task has finished.
+		RenderingDevice *rd = RenderingDevice::get_singleton();
+		if (rd) {
+			rd->make_current();
+		}
 	} else {
 		_finish();
 	}
@@ -426,6 +451,10 @@ void RenderingServerDefault::_thread_loop() {
 /* INTERPOLATION */
 
 void RenderingServerDefault::set_physics_interpolation_enabled(bool p_enabled) {
+	if (Thread::get_caller_id() != server_thread) {
+		command_queue.push(this, &RenderingServerDefault::set_physics_interpolation_enabled, p_enabled);
+		return;
+	}
 	RSG::canvas->set_physics_interpolation_enabled(p_enabled);
 	RSG::scene->set_physics_interpolation_enabled(p_enabled);
 }
@@ -445,19 +474,34 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
 	changes = 0;
+	const double fraction = Engine::get_singleton()->get_physics_interpolation_fraction();
 	if (create_thread) {
-		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
+		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step, fraction);
 	} else {
-		_draw(p_present, frame_step);
+		_draw(p_present, frame_step, fraction);
 	}
 }
 
 void RenderingServerDefault::tick() {
+	if (Thread::get_caller_id() != server_thread) {
+		command_queue.push(this, &RenderingServerDefault::tick);
+		return;
+	}
 	RSG::canvas->tick();
 	RSG::scene->tick();
 }
 
 void RenderingServerDefault::pre_draw(bool p_will_draw) {
+	const double fraction = Engine::get_singleton()->get_physics_interpolation_fraction();
+	if (create_thread) {
+		command_queue.push(this, &RenderingServerDefault::_pre_draw, p_will_draw, fraction);
+	} else {
+		_pre_draw(p_will_draw, fraction);
+	}
+}
+
+void RenderingServerDefault::_pre_draw(bool p_will_draw, double p_fraction) {
+	RSG::interpolation_fraction = p_fraction;
 	RSG::scene->pre_draw(p_will_draw);
 }
 
